@@ -12,7 +12,8 @@ export interface EarningsSummary {
   skippedDates: number;
 }
 
-function vendorRevenue(order: Order): number {
+/** What the vendor earns on an order: `vendor_cart_total`, falling back to `cart_total`. */
+export function vendorRevenue(order: Order): number {
   return order.vendor_cart_total > 0 ? order.vendor_cart_total : order.cart_total;
 }
 

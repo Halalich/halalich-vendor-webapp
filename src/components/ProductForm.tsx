@@ -7,14 +7,19 @@ import { hasDuplicateCategoryName, MAX_CATEGORIES } from '../domain/orders';
 import { uploadVendorImage } from '../api/vendorApi';
 import { useAuth } from '../auth/AuthContext';
 import { useVendorStore } from '../store/VendorStore';
+import { Modal } from './ui/Modal';
+import { ConfirmDialog } from './ui/ConfirmDialog';
+import { Icon } from './ui/Icon';
 
 interface Props {
   categories: Category[];
   product?: Product;
+  /** Category picked for a new product, e.g. the one being viewed. */
+  defaultCategoryId?: string;
   onClose: () => void;
 }
 
-export function ProductForm({ categories, product, onClose }: Props) {
+export function ProductForm({ categories, product, defaultCategoryId, onClose }: Props) {
   const { vendorId } = useAuth();
   const { addProduct, saveProduct, addCategory } = useVendorStore();
   const isEdit = Boolean(product);
@@ -24,19 +29,43 @@ export function ProductForm({ categories, product, onClose }: Props) {
   const [qty, setQty] = useState(product ? String(product.product_qty) : '0');
   const [perKg, setPerKg] = useState(product?.product_is_per_kg ?? true);
   const [active, setActive] = useState((product?.product_status ?? 'active') === 'active');
-  const [categoryId, setCategoryId] = useState(product?.category_id ?? categories[0]?.cat_id ?? '');
+  const [categoryId, setCategoryId] = useState(product?.category_id ?? defaultCategoryId ?? categories[0]?.cat_id ?? '');
   const [imageUrl, setImageUrl] = useState(product?.product_image ?? '');
   const [newCategory, setNewCategory] = useState('');
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  const dirty =
+    name !== (product?.product_name ?? '') ||
+    description !== (product?.product_description ?? '') ||
+    price !== (product ? String(product.product_price) : '') ||
+    qty !== (product ? String(product.product_qty) : '0') ||
+    perKg !== (product?.product_is_per_kg ?? true) ||
+    active !== ((product?.product_status ?? 'active') === 'active') ||
+    imageUrl !== (product?.product_image ?? '');
+
+  function requestClose() {
+    if (dirty && !busy) setConfirmDiscard(true);
+    else onClose();
+  }
 
   async function onFile(file: File | undefined) {
     if (!file || !vendorId) return;
+    if (!file.type.startsWith('image/')) {
+      toast.error('Choose an image file');
+      return;
+    }
+    setUploading(true);
     try {
       const url = await uploadVendorImage(vendorId, file, 'products');
       setImageUrl(url);
       toast.success('Image uploaded');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Image upload failed');
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -115,133 +144,199 @@ export function ProductForm({ categories, product, onClose }: Props) {
     }
   }
 
+  const input = 'w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm';
+  const unitLabel = perKg ? 'kg' : 'stk';
+
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/40 p-4">
-      <form
-        onSubmit={(e) => void onSubmit(e)}
-        className="my-8 w-full max-w-xl rounded-2xl bg-white p-6 shadow-xl"
+    <>
+      <Modal
+        title={isEdit ? 'Edit product' : 'Add product'}
+        subtitle={isEdit ? product?.product_name : 'Customers see this in the Halalich app'}
+        onClose={requestClose}
+        size="lg"
+        footer={
+          <div className="flex gap-2">
+            <button type="button" onClick={requestClose} className="flex-1 rounded-xl border border-slate-200 py-2.5 hover:bg-page">
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="product-form"
+              disabled={busy || uploading}
+              className="flex-1 rounded-xl bg-brand py-2.5 font-semibold text-white hover:bg-brand/90 disabled:opacity-60"
+            >
+              {busy ? 'Saving…' : uploading ? 'Uploading image…' : isEdit ? 'Save changes' : 'Add product'}
+            </button>
+          </div>
+        }
       >
-        <h2 className="text-lg font-semibold text-ink">{isEdit ? 'Edit product' : 'Add product'}</h2>
-        <div className="mt-4 grid gap-4">
-          <label className="grid gap-1 text-sm">
-            Name
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="rounded-xl border border-slate-200 px-3 py-2"
-              required
-            />
-          </label>
-          <label className="grid gap-1 text-sm">
-            Description
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="rounded-xl border border-slate-200 px-3 py-2 min-h-24"
-              required
-            />
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="grid gap-1 text-sm">
-              Price (€)
+        <form id="product-form" onSubmit={(e) => void onSubmit(e)} className="grid gap-5 sm:grid-cols-[160px_1fr]">
+          <div>
+            <label
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOver(true);
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOver(false);
+                void onFile(e.dataTransfer.files?.[0]);
+              }}
+              className={`relative flex aspect-square cursor-pointer flex-col items-center justify-center overflow-hidden rounded-2xl border-2 border-dashed text-center text-xs text-muted transition ${
+                dragOver ? 'border-brand bg-brand/5' : 'border-slate-200 hover:border-brand/50'
+              }`}
+            >
+              {imageUrl ? (
+                <img src={imageUrl} alt="Product" className="absolute inset-0 h-full w-full object-cover" />
+              ) : (
+                <>
+                  <Icon name="plus" className="h-6 w-6" />
+                  <span className="mt-1 px-2">Drop a photo or click to choose</span>
+                </>
+              )}
+              {imageUrl && !uploading && (
+                <span className="absolute inset-x-0 bottom-0 bg-ink/60 py-1 text-white">Change photo</span>
+              )}
+              {uploading && (
+                <span className="absolute inset-0 flex items-center justify-center bg-white/80">
+                  <span className="h-8 w-8 animate-spin rounded-full border-4 border-brand/20 border-t-brand" />
+                </span>
+              )}
               <input
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
-                className="rounded-xl border border-slate-200 px-3 py-2"
-              />
-            </label>
-            <label className="grid gap-1 text-sm">
-              Stock
-              <input
-                value={qty}
-                onChange={(e) => setQty(e.target.value)}
-                className="rounded-xl border border-slate-200 px-3 py-2"
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                onChange={(e) => void onFile(e.target.files?.[0])}
               />
             </label>
           </div>
-          {!isEdit && (
-            <label className="grid gap-1 text-sm">
-              Category
-              <select
-                value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
-                className="rounded-xl border border-slate-200 px-3 py-2"
-              >
-                {categories.map((c) => (
-                  <option key={c.cat_id} value={c.cat_id}>
-                    {c.cat_name}
-                  </option>
+
+          <div className="grid gap-4">
+            <label className="grid gap-1 text-sm font-medium text-ink">
+              Name
+              <input data-autofocus value={name} onChange={(e) => setName(e.target.value)} className={input} required />
+            </label>
+            <label className="grid gap-1 text-sm font-medium text-ink">
+              Description
+              <textarea
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className={`${input} min-h-20`}
+                required
+              />
+            </label>
+            <fieldset>
+              <legend className="mb-1 text-sm font-medium text-ink">Sold by</legend>
+              <div className="inline-flex rounded-xl bg-page p-1" role="radiogroup">
+                {[
+                  { v: true, label: 'Weight (kg)' },
+                  { v: false, label: 'Piece (stk)' },
+                ].map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    role="radio"
+                    aria-checked={perKg === opt.v}
+                    onClick={() => setPerKg(opt.v)}
+                    className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${
+                      perKg === opt.v ? 'bg-white text-ink shadow-sm' : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
                 ))}
-              </select>
-            </label>
-          )}
-          {!isEdit && (
-            <div className="flex gap-2">
-              <input
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value)}
-                placeholder="New category name"
-                className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              />
-              <button
-                type="button"
-                onClick={() => void createCat()}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              >
-                Add category
-              </button>
+              </div>
+            </fieldset>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="grid gap-1 text-sm font-medium text-ink">
+                Price per {unitLabel}
+                <span className="relative">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted">€</span>
+                  <input
+                    inputMode="decimal"
+                    value={price}
+                    onChange={(e) => setPrice(e.target.value)}
+                    placeholder="0,00"
+                    className={`${input} pl-7`}
+                  />
+                </span>
+              </label>
+              <label className="grid gap-1 text-sm font-medium text-ink">
+                Stock ({unitLabel})
+                <input inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} className={input} />
+              </label>
             </div>
-          )}
-          <fieldset className="text-sm">
-            <legend className="mb-2">Sold as</legend>
-            <label className="mr-4">
+            {!isEdit && (
+              <div className="grid gap-1 text-sm font-medium text-ink">
+                <label htmlFor="product-category">Category</label>
+                <div className="flex gap-2">
+                  <select
+                    id="product-category"
+                    value={categoryId}
+                    onChange={(e) => setCategoryId(e.target.value)}
+                    className={`${input} flex-1`}
+                  >
+                    {categories.length === 0 && <option value="">No categories yet</option>}
+                    {categories.map((c) => (
+                      <option key={c.cat_id} value={c.cat_id}>
+                        {c.cat_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {categories.length < MAX_CATEGORIES && (
+                  <div className="mt-1 flex gap-2">
+                    <input
+                      value={newCategory}
+                      onChange={(e) => setNewCategory(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void createCat();
+                        }
+                      }}
+                      placeholder="Or create a new category"
+                      className={`${input} flex-1 font-normal`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void createCat()}
+                      disabled={!newCategory.trim()}
+                      className="rounded-xl border border-slate-200 px-3 text-sm font-medium hover:bg-page disabled:opacity-50"
+                    >
+                      Create
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            <label className="flex items-center justify-between gap-3 rounded-xl bg-page px-3 py-2.5 text-sm">
+              <span>
+                <span className="font-medium text-ink">Visible to customers</span>
+                <span className="block text-xs text-muted">Turn off to hide it without deleting.</span>
+              </span>
               <input
-                type="radio"
-                checked={perKg}
-                onChange={() => setPerKg(true)}
-                className="mr-1"
+                type="checkbox"
+                checked={active}
+                onChange={(e) => setActive(e.target.checked)}
+                className="h-5 w-5 accent-brand"
               />
-              Per kg
             </label>
-            <label>
-              <input
-                type="radio"
-                checked={!perKg}
-                onChange={() => setPerKg(false)}
-                className="mr-1"
-              />
-              Per stk
-            </label>
-          </fieldset>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
-            Active
-          </label>
-          <label className="grid gap-1 text-sm">
-            Image
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => void onFile(e.target.files?.[0])}
-            />
-          </label>
-          {imageUrl && (
-            <img src={imageUrl} alt="" className="h-24 w-24 rounded-xl object-cover" />
-          )}
-        </div>
-        <div className="mt-6 flex gap-2">
-          <button type="button" onClick={onClose} className="flex-1 rounded-xl border py-2.5">
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={busy}
-            className="flex-1 rounded-xl bg-brand py-2.5 font-semibold text-white disabled:opacity-60"
-          >
-            {busy ? 'Saving…' : 'Save'}
-          </button>
-        </div>
-      </form>
-    </div>
+          </div>
+        </form>
+      </Modal>
+      {confirmDiscard && (
+        <ConfirmDialog
+          title="Discard changes?"
+          message="Your changes to this product haven’t been saved."
+          confirmLabel="Discard"
+          cancelLabel="Keep editing"
+          danger
+          onCancel={() => setConfirmDiscard(false)}
+          onConfirm={onClose}
+        />
+      )}
+    </>
   );
 }
