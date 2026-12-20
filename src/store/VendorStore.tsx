@@ -39,6 +39,10 @@ interface VendorStoreValue {
   pendingOrders: Order[];
   bootLoading: boolean;
   refreshing: boolean;
+  /** When orders were last fetched successfully. */
+  lastSyncedAt: Date | null;
+  /** True while the latest order fetch failed. */
+  syncFailed: boolean;
   boot: () => Promise<void>;
   refreshOrders: () => Promise<void>;
   setOrderStatus: (orderId: string, status: string) => Promise<void>;
@@ -60,6 +64,14 @@ export function VendorStoreProvider({ children }: { children: ReactNode }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [bootLoading, setBootLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
+  const [syncFailed, setSyncFailed] = useState(false);
+
+  const applyOrders = useCallback((next: Order[]) => {
+    setOrders(next);
+    setLastSyncedAt(new Date());
+    setSyncFailed(false);
+  }, []);
 
   const buckets = useMemo(() => bucketOrders(orders), [orders]);
   const pendingOrders = useMemo(
@@ -71,14 +83,14 @@ export function VendorStoreProvider({ children }: { children: ReactNode }) {
     if (!vendorId) return;
     setRefreshing(true);
     try {
-      const next = await fetchOrders(vendorId);
-      setOrders(next);
+      applyOrders(await fetchOrders(vendorId));
     } catch (error) {
+      setSyncFailed(true);
       toast.error(error instanceof Error ? error.message : 'Failed to refresh orders');
     } finally {
       setRefreshing(false);
     }
-  }, [vendorId]);
+  }, [applyOrders, vendorId]);
 
   const boot = useCallback(async () => {
     if (!vendorId) return;
@@ -88,14 +100,13 @@ export function VendorStoreProvider({ children }: { children: ReactNode }) {
       setVendor(nextVendor);
       const nextCategories = await fetchCategories(vendorId);
       setCategories(nextCategories);
-      const nextOrders = await fetchOrders(vendorId);
-      setOrders(nextOrders);
+      applyOrders(await fetchOrders(vendorId));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to load vendor data');
     } finally {
       setBootLoading(false);
     }
-  }, [vendorId]);
+  }, [applyOrders, vendorId]);
 
   useEffect(() => {
     void boot();
@@ -110,9 +121,8 @@ export function VendorStoreProvider({ children }: { children: ReactNode }) {
         void notifyNewOrder(alert.orderId, alert.itemCount);
         toast.success('New order received');
       },
-      applyOrders: (next) => {
-        setOrders(next);
-      },
+      applyOrders,
+      onError: () => setSyncFailed(true),
     });
     let stopFcm: () => void = () => undefined;
     let fcmCancelled = false;
@@ -134,7 +144,7 @@ export function VendorStoreProvider({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', onVisibility);
       stopOrderAlarm();
     };
-  }, [vendorId, bootLoading]);
+  }, [vendorId, bootLoading, applyOrders]);
 
   const setOrderStatus = useCallback(
     async (orderId: string, status: string) => {
@@ -205,6 +215,8 @@ export function VendorStoreProvider({ children }: { children: ReactNode }) {
       pendingOrders,
       bootLoading,
       refreshing,
+      lastSyncedAt,
+      syncFailed,
       boot,
       refreshOrders,
       setOrderStatus,
@@ -222,6 +234,8 @@ export function VendorStoreProvider({ children }: { children: ReactNode }) {
       pendingOrders,
       bootLoading,
       refreshing,
+      lastSyncedAt,
+      syncFailed,
       boot,
       refreshOrders,
       setOrderStatus,

@@ -70,6 +70,8 @@ export function startNewOrderAlerts(options: {
   vendorId: string;
   onNewPending: (alert: NewOrderAlert) => void;
   applyOrders: (orders: Order[]) => void;
+  /** Called when a poll fails; the next interval retries. */
+  onError?: (error: unknown) => void;
 }): () => void {
   const seen = loadSeen();
   let seeded = false;
@@ -89,8 +91,8 @@ export function startNewOrderAlerts(options: {
       for (const alert of result.alerts) {
         options.onNewPending(alert);
       }
-    } catch {
-      /* retry on the next interval */
+    } catch (error) {
+      if (!cancelled) options.onError?.(error);
     } finally {
       inFlight = false;
     }
